@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Naruto vs Sasuke</title>
+
+  <!-- MediaPipe Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    body { margin: 0; overflow: hidden; background-color: black; }
+    #v_src, #out {
+      position: absolute; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      object-fit: cover; transform: scaleX(-1);
+    }
+    #out { z-index: 2; pointer-events: none; }
+    .darkness {
+      position: absolute; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      background: rgba(10,5,0,0.3);
+      mix-blend-mode: multiply; pointer-events: none; z-index: 5;
+    }
+    .fx {
+      position: absolute; height: auto;
+      top: 0; left: 0;
+      transform: translate(-50%,-50%);
+      pointer-events: none; display: none;
+      mix-blend-mode: screen; z-index: 20;
+    }
+    #n { width: 1600px; }
+    #s { width: 2400px; }
+  </style>
+</head>
+<body>
+  <!-- Webcam Video -->
+  <video id="v_src" autoplay playsinline></video>
+  <!-- Canvas for Hand Skeleton -->
+  <canvas id="out"></canvas>
+  <!-- Darkness Overlay -->
+  <div class="darkness"></div>
+  <!-- Naruto and Sasuke Videos -->
+  <video id="n" class="fx" src="assets/naruto.mp4" muted autoplay loop playsinline></video>
+  <video id="s" class="fx" src="assets/sasuke.mp4" muted autoplay loop playsinline></video>
+
+  <script>
+    const vElement = document.getElementById('v_src');
+    const cElement = document.getElementById('out');
+    const ctx = cElement.getContext('2d');
+    const n = document.getElementById('n');
+    const s = document.getElementById('s');
+
+    let pwr = [0,0]; // Smooth opacity
+    let wasOpen = [false, false];
+
+    // Check if hand is open
+    function checkOpen(pts){
+      let count = 0;
+      const wrist = pts[0];
+      const tips = [8,12,16,20];
+      const pips = [6,10,14,18];
+      for(let i=0;i<tips.length;i++){
+        const tip = pts[tips[i]];
+        const pip = pts[pips[i]];
+        if(Math.hypot(tip.x-wrist.x,tip.y-wrist.y) > Math.hypot(pip.x-wrist.x,pip.y-wrist.y)) count++;
+      }
+      return count >= 3;
+    }
+
+    function onResults(res){
+      // Set canvas size to video
+      cElement.width = vElement.videoWidth;
+      cElement.height = vElement.videoHeight;
+      ctx.clearRect(0,0,cElement.width,cElement.height);
+
+      // Flags if videos should show
+      let fL=false, fR=false;
+
+      // Hide by default
+      n.style.display = 'none';
+      s.style.display = 'none';
+
+      if(res.multiHandLandmarks && res.multiHandedness){
+        res.multiHandLandmarks.forEach((pts,i)=>{
+          const isR = res.multiHandedness[i].label==='Right';
+          const idx = isR?1:0;
+
+          // Draw skeleton
+          ctx.save();
+          ctx.shadowBlur = 10; ctx.shadowColor='#00fbff';
+          drawConnectors(ctx, pts, HAND_CONNECTIONS, {color:'#00d4ff', lineWidth:3});
+          drawLandmarks(ctx, pts, {color:'#ffffff', lineWidth:1, radius:2});
+          ctx.restore();
+
+          // Check hand open
+          const open = checkOpen(pts);
+          pwr[idx] += open?0.05:-0.15;
+          pwr[idx] = Math.max(0,Math.min(1,pwr[idx]));
+
+          if(open && !wasOpen[idx]){
+            const vid = isR?s:n;
+            vid.currentTime=0; vid.play();
+          }
+          wasOpen[idx] = open;
+
+          const wrist = pts[0];
+          const knk = pts[9];
+
+          if(pwr[idx]>0.01){
+            const vid = isR?s:n;
+            let tx = (wrist.x + knk.x)/2;
+            let ty = (wrist.y + knk.y)/2;
+            if(!isR){
+              // Left hand: Naruto offset
+              const dx = knk.x - wrist.x;
+              const dy = knk.y - wrist.y;
+              tx = knk.x + dx*0.8;
+              ty = knk.y + dy*0.8 - 0.05;
+            }
+            vid.style.left = `${(1-tx)*window.innerWidth}px`;
+            vid.style.top = `${ty*window.innerHeight}px`;
+            vid.style.opacity = pwr[idx];
+            vid.style.display = 'block';
+            if(isR) fR=true; else fL=true;
+          }
+        });
+      }
+
+      // Gradual fade if hand not detected
+      if(!fL){ pwr[0]=Math.max(0,pwr[0]-0.15); if(pwr[0]>0.01){ n.style.display='block'; n.style.opacity=pwr[0]; } wasOpen[0]=false; }
+      if(!fR){ pwr[1]=Math.max(0,pwr[1]-0.15); if(pwr[1]>0.01){ s.style.display='block'; s.style.opacity=pwr[1]; } wasOpen[1]=false; }
+    }
+
+    // Initialize Hands
+    const hands = new Hands({
+      locateFile: (f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.65
+    });
+    hands.onResults(onResults);
+
+    // Start camera
+    const cam = new Camera(vElement,{
+      onFrame: async ()=>{ await hands.send({image:vElement}); },
+      width:1280, height:720
+    });
+    cam.start();
+  </script>
+</body>
+</html>
